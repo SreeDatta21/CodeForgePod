@@ -1,0 +1,16 @@
+[project]
+name = "codeforge-prod"
+version = "0.1.0"
+description = "A headless, multi-agent AI development team you run from your own
+                terminal, and that other agents can reach over A2A."
+requires-python = ">3.12"
+dependencies = [
+    "typer>=0.12",
+]
+
+[project.scripts]
+codeforge = "codeforge_pod.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
