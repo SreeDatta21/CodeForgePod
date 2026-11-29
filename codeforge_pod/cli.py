@@ -10,6 +10,13 @@ from contextlib import AsyncExitStack
 
 import typer
 
+from codeforge_pod.core.config import (
+    CONFIG_PATH,
+    DEFAULT_MODELS,
+    CodeForgeConfig,
+    save_config,
+)
+
 from codeforge_pod.core.mcp_client import open_filesystem_session, MCPConnectionError
 
 app = typer.Typer(
@@ -33,6 +40,17 @@ def hello() -> None:
 def init() -> None:
     """Configure a workspace directory, an LLM provider, and safety defaults."""
     typer.echo("Initializing a new CodeForge Pod workspace. This is where your project will live.")
+    provider = typer.prompt("Enter the LLM provider (gemini, openai, ollama)",
+                            default="gemini",
+                            )
+    if provider not in DEFAULT_MODELS:
+        typer.echo(f"Error: Unsupported provider '{provider}'. Supported providers are: {', '.join(DEFAULT_MODELS.keys())}.")
+        raise typer.Exit(code=1)
+    model = typer.prompt("Model", default=DEFAULT_MODELS[provider])
+    save_config(CodeForgeConfig(provider=provider, model=model))
+    
+    typer.echo(f"Workspace initialized with provider '{provider}' and model '{model}'. Configuration saved to {CONFIG_PATH}.")
+    typer.echo("You can now run tasks in this workspace using the 'codeforge run <task>' command.")
     
 @app.command()
 def run(task: str) -> None:
