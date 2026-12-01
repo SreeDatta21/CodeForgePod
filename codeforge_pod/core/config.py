@@ -10,7 +10,7 @@ CONFIG_PATH = Path(__file__).resolve().parent.parent / "codeforge.yaml"
 DEFAULT_PROVIDER = "gemini"
 
 DEFAULT_MODELS: dict[str, str] = {
-    "gemini": "gemini-3.5-flash",
+    "gemini": "gemini-3.5-flash-lite",
     "openai": "gpt-5-mini",
     "ollama": "llama3.1",
 }
