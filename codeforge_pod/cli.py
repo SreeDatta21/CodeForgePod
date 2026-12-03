@@ -1,19 +1,11 @@
-"""
-Language: Python 3.14.6
-Key Libraries: typer, mcp
-Purpose: Entry point for the codeforge CLI. Defines the Typer app object
-    and every top-level command. codeforge run now accepts --dry-run and
-    --yes, codeforge init now configures a workspace directory alongside
-    a provider, and codeforge status now reports both connected MCP
-    servers instead of just the Filesystem one.
-Book: Engineering Multi-Agent Systems For Professionals
-"""
-
 import asyncio
 from contextlib import AsyncExitStack
 from pathlib import Path
+from typing import Optional
 
 import typer
+from rich.console import Console
+from rich.table import Table
 
 from codeforge_pod.core.agent_loop import AgentLoopError, run_agent_loop
 from codeforge_pod.core.config import (
@@ -24,6 +16,7 @@ from codeforge_pod.core.config import (
     SafetyConfig,
     save_config,
 )
+from codeforge_pod.core.history import get_run_detail, list_recent_runs
 from codeforge_pod.core.mcp_client import MCPConnectionError, open_all_sessions
 from codeforge_pod.core.providers import ProviderError
 
@@ -31,6 +24,7 @@ app = typer.Typer(
     name="codeforge",
     help="CodeForge Pod: your headless AI dev team, one command away.",
 )
+console = Console()
 
 
 @app.callback()
@@ -144,7 +138,11 @@ def run(
         raise typer.Exit(code=1)
 
     typer.echo(f"\n{result.final_text}")
-    typer.echo(f"\n(completed using {result.tool_call_count} tool call(s))")
+    typer.echo(
+        f"\n(completed using {result.tool_call_count} tool call(s), "
+        f"recorded as run {result.run_id}. Run codeforge history "
+        f"{result.run_id} to read it back any time.)"
+    )
 
 
 async def _discover_all_tools() -> tuple[
@@ -194,9 +192,70 @@ def status() -> None:
 
 
 @app.command()
-def history() -> None:
-    """List the ten most recent runs from persistent history."""
-    typer.echo("codeforge history is not implemented yet. This arrives in Chapter 12.")
+def history(
+    run_id: Optional[int] = typer.Argument(
+        None,
+        help="Show the full stage-by-stage transcript for one specific "
+        "run id. Omit this argument to list the ten most recent runs "
+        "instead.",
+    ),
+) -> None:
+    """List the ten most recent runs, or show one run's full transcript."""
+    if run_id is None:
+        runs = list_recent_runs(limit=10)
+        if not runs:
+            typer.echo(
+                'No runs recorded yet. Run codeforge run "<task>" first, '
+                "then come back here."
+            )
+            return
+
+        table = Table(title="Recent CodeForge Pod runs")
+        table.add_column("ID", justify="right")
+        table.add_column("Status")
+        table.add_column("Provider / Model")
+        table.add_column("Prompt")
+        table.add_column("Started at (UTC)")
+        for entry in runs:
+            prompt_preview = (
+                entry.prompt if len(entry.prompt) <= 60 else entry.prompt[:57] + "..."
+            )
+            table.add_row(
+                str(entry.id),
+                entry.status,
+                f"{entry.provider}/{entry.model}",
+                prompt_preview,
+                entry.started_at,
+            )
+        console.print(table)
+        return
+
+    detail = get_run_detail(run_id)
+    if detail is None:
+        typer.echo(f"No run found with id {run_id}.", err=True)
+        raise typer.Exit(code=1)
+
+    run_summary, log_lines = detail
+    console.print(f"[bold]Run {run_summary.id}[/bold]: {run_summary.prompt!r}")
+    console.print(
+        f"Provider: {run_summary.provider}/{run_summary.model}  "
+        f"Status: {run_summary.status}"
+    )
+    console.print(
+        f"Started: {run_summary.started_at}   "
+        f"Finished: {run_summary.finished_at or '(still in progress)'}"
+    )
+
+    transcript_table = Table(title=f"Transcript for run {run_summary.id}")
+    transcript_table.add_column("Step")
+    transcript_table.add_column("Message")
+    transcript_table.add_column("Timestamp (UTC)")
+    for line in log_lines:
+        message_preview = (
+            line.message if len(line.message) <= 200 else line.message[:197] + "..."
+        )
+        transcript_table.add_row(line.step, message_preview, line.timestamp)
+    console.print(transcript_table)
 
 
 if __name__ == "__main__":

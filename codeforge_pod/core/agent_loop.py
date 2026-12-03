@@ -1,14 +1,3 @@
-"""
-Language: Python 3.14.6
-Key Libraries: asyncio, mcp
-Purpose: Run the request-call-respond agent loop against both the
-    Filesystem and Command Execution MCP servers, with every tool call
-    validated by core/safety.py's workspace jailing check first, and
-    every mutating call subject to dry-run and diff-preview before it is
-    allowed to touch the real machine.
-Book: Engineering Multi-Agent Systems For Professionals
-"""
-
 from __future__ import annotations
 
 from contextlib import AsyncExitStack
@@ -16,6 +5,13 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from codeforge_pod.core.config import CodeForgeConfig, load_config
+from codeforge_pod.core.history import (
+    STATUS_FAILED,
+    STATUS_SUCCESS,
+    finish_run,
+    log_step,
+    start_run,
+)
 from codeforge_pod.core.mcp_client import (
     MCPConnectionError,
     MCPServers,
@@ -59,19 +55,19 @@ AGENT_INSTRUCTIONS = (
     "(a single shell command string) or argv (a list of executable plus "
     "arguments), never both. Do not set cwd yourself; it is filled in "
     "for you automatically and jailed to the sandbox directory. "
-    "CRITICAL SHELL RULE: this machine's shell may be Windows cmd.exe, "
-    "not bash. Never assume Unix-only syntax like /dev/null; if you need "
-    "to discard output, omit the redirect entirely rather than guessing "
-    "at platform-specific syntax. "
-    "CRITICAL OUTPUT RULE: when a run_process result includes program "
-    "output, quote that output verbatim in your final summary. Do not "
-    "replace it with a paraphrase like 'ran successfully'. "
-    "CRITICAL TOOL-CALL RULE: never describe a tool call as text or JSON "
-    "in your reply. Either actually invoke the tool through the "
-    "tool-calling mechanism, or don't mention it at all. "
     "Use these tools to complete the user's task exactly as described. "
     "When the task is fully complete, reply with a short, plain-text "
     "confirmation and do not call any further tools."
+    "CRITICAL SHELL RULE: this machine's shell may be Windows cmd.exe, not "
+    "bash. Never assume Unix-only syntax like /dev/null; if you need to "
+    "discard output, omit the redirect entirely rather than guessing at "
+    "platform-specific syntax."
+    "CRITICAL OUTPUT RULE: when a run_process result includes program output, "
+    "quote that output verbatim in your final summary. Do not replace it with "
+    "a paraphrase like 'ran successfully'."
+    "CRITICAL TOOL-CALL RULE: never describe a tool call as text or JSON in "
+    "your reply. Either actually invoke the tool through the tool-calling "
+    "mechanism, or don't mention it at all."
 )
 
 
@@ -93,8 +89,15 @@ class SafetyOptions:
 @dataclass
 class AgentRunResult:
     """What a completed run of the agent loop produced, for the CLI to
-    print and, starting in Chapter 12, for SQLite to persist."""
+    print and for SQLite to already have persisted by the time this
+    dataclass is returned.
 
+    Refactor note: run_id is new in this chapter. Every earlier field
+    keeps its name and meaning; codeforge history run_id is simply how
+    a reader looks this same run back up later.
+    """
+
+    run_id: int
     final_text: str
     tool_call_count: int
     transcript: list[dict[str, Any]] = field(default_factory=list)
@@ -149,6 +152,12 @@ async def run_agent_loop(
     (inverted: diff_preview_default True means auto_yes defaults to
     False), so a fresh install stays safe without the caller having to
     know that yet.
+
+    Refactor note: through Chapter 11 this function's only record of a
+    run was whatever scrolled past in the terminal. This chapter opens a
+    SQLite runs row the moment the loop starts, appends a logs row for
+    every meaningful step, and closes the run out with a final status,
+    win or lose, before this function returns or raises.
     """
     config: CodeForgeConfig = load_config()
     safety = SafetyOptions(
@@ -159,82 +168,103 @@ async def run_agent_loop(
     )
     confirm = confirm or (lambda _message: True)
 
-    async with AsyncExitStack() as stack:
-        try:
-            servers: MCPServers = await open_all_sessions(stack, config.workspace)
-        except MCPConnectionError:
-            raise
+    run_id = start_run(prompt=task, provider=config.provider, model=config.model)
+    log_step(run_id, "user", task)
 
-        filesystem_tools = await servers.filesystem.list_tools()
-        command_tools = await servers.command.list_tools()
-
-        # A tool name is unique across this book's two servers, so one
-        # flat routing table is enough to send call_tool to the session
-        # that actually owns it, without the model ever needing to know
-        # two separate MCP servers are involved at all.
-        tool_routing: dict[str, Any] = {
-            tool.name: servers.filesystem for tool in filesystem_tools.tools
-        }
-        tool_routing.update(
-            {tool.name: servers.command for tool in command_tools.tools}
-        )
-
-        normalized_tools = normalize_mcp_tools(
-            list(filesystem_tools.tools) + list(command_tools.tools)
-        )
-        provider = get_provider()
-
-        messages: list[dict[str, Any]] = [
-            {"role": "user", "content": f"{AGENT_INSTRUCTIONS}\n\nTask: {task}"}
-        ]
-        transcript: list[dict[str, Any]] = list(messages)
-
-        for _ in range(MAX_TOOL_CALLS):
+    try:
+        async with AsyncExitStack() as stack:
             try:
-                result: GenerationResult = await provider.generate(
-                    messages, tools=normalized_tools
-                )
-            except ProviderError:
+                servers: MCPServers = await open_all_sessions(stack, config.workspace)
+            except MCPConnectionError:
                 raise
 
-            if not result.tool_calls:
-                final_text = result.text or "(the model returned an empty response)"
-                transcript.append({"role": "assistant", "content": final_text})
-                return AgentRunResult(
-                    final_text=final_text,
-                    tool_call_count=_count_tool_calls(transcript),
-                    transcript=transcript,
-                )
+            filesystem_tools = await servers.filesystem.list_tools()
+            command_tools = await servers.command.list_tools()
 
-            assistant_turn = {
-                "role": "assistant",
-                "content": result.text,
-                "tool_calls": [
-                    {"id": call.id, "name": call.name, "arguments": call.arguments}
-                    for call in result.tool_calls
-                ],
+            # A tool name is unique across this book's two servers, so one
+            # flat routing table is enough to send call_tool to the session
+            # that actually owns it, without the model ever needing to know
+            # two separate MCP servers are involved at all.
+            tool_routing: dict[str, Any] = {
+                tool.name: servers.filesystem for tool in filesystem_tools.tools
             }
-            messages.append(assistant_turn)
-            transcript.append(assistant_turn)
+            tool_routing.update(
+                {tool.name: servers.command for tool in command_tools.tools}
+            )
 
-            for call in result.tool_calls:
-                session = tool_routing.get(call.name)
-                tool_message = await _execute_tool_call(
-                    session=session,
-                    call=call,
-                    workspace=config.workspace,
-                    safety=safety,
-                    on_output=on_output,
-                    confirm=confirm,
-                )
-                messages.append(tool_message)
-                transcript.append(tool_message)
+            normalized_tools = normalize_mcp_tools(
+                list(filesystem_tools.tools) + list(command_tools.tools)
+            )
+            provider = get_provider()
 
-        raise AgentLoopError(
-            f"Stopped after {MAX_TOOL_CALLS} tool calls without a final answer. "
-            "This is the infinite tool-calling loop guard from section 10.7; "
-            "the task most likely needs to be narrowed."
-        )
+            messages: list[dict[str, Any]] = [
+                {"role": "user", "content": f"{AGENT_INSTRUCTIONS}\n\nTask: {task}"}
+            ]
+            transcript: list[dict[str, Any]] = list(messages)
+
+            for _ in range(MAX_TOOL_CALLS):
+                try:
+                    result: GenerationResult = await provider.generate(
+                        messages, tools=normalized_tools
+                    )
+                except ProviderError:
+                    raise
+
+                if not result.tool_calls:
+                    final_text = result.text or "(the model returned an empty response)"
+                    transcript.append({"role": "assistant", "content": final_text})
+                    log_step(run_id, "assistant", final_text)
+                    finish_run(run_id, STATUS_SUCCESS)
+                    return AgentRunResult(
+                        run_id=run_id,
+                        final_text=final_text,
+                        tool_call_count=_count_tool_calls(transcript),
+                        transcript=transcript,
+                    )
+
+                assistant_turn = {
+                    "role": "assistant",
+                    "content": result.text,
+                    "tool_calls": [
+                        {"id": call.id, "name": call.name, "arguments": call.arguments}
+                        for call in result.tool_calls
+                    ],
+                }
+                messages.append(assistant_turn)
+                transcript.append(assistant_turn)
+                if assistant_turn["content"]:
+                    log_step(run_id, "assistant", assistant_turn["content"])
+
+                for call in result.tool_calls:
+                    session = tool_routing.get(call.name)
+                    tool_message = await _execute_tool_call(
+                        session=session,
+                        call=call,
+                        workspace=config.workspace,
+                        safety=safety,
+                        on_output=on_output,
+                        confirm=confirm,
+                    )
+                    messages.append(tool_message)
+                    transcript.append(tool_message)
+                    log_step(run_id, tool_message["name"], tool_message["content"])
+
+            raise AgentLoopError(
+                f"Stopped after {MAX_TOOL_CALLS} tool calls without a final "
+                "answer. This is the infinite tool-calling loop guard from "
+                "section 10.7; the task most likely needs to be narrowed."
+            )
+    except Exception as exc:
+        # Every exit out of the try block above that is not the successful
+        # return a few lines up lands here: a dead MCP server, a rejected
+        # provider request, or the MAX_TOOL_CALLS guard itself. Whichever
+        # it is, the runs row must never sit at status running forever;
+        # it is closed out as failed, with the reason logged, before the
+        # same exception is re-raised for codeforge run to report exactly
+        # as it did before this chapter.
+        log_step(run_id, "error", str(exc))
+        finish_run(run_id, STATUS_FAILED)
+        raise
 
 
 async def _execute_tool_call(
