@@ -95,10 +95,7 @@ def load_config() -> CodeForgeConfig:
         "model", DEFAULT_MODELS.get(provider, DEFAULT_MODELS[DEFAULT_PROVIDER])
     )
 
-    # expanduser() first, so a reader who writes ~/codeforge-pod/sandbox
-    # into codeforge.yaml by hand gets what they meant on every OS.
-    # resolve() second, so the stored path is always absolute before
-    # core/safety.py ever compares another path against it.
+
     workspace_raw = raw.get("workspace")
     workspace = (
         Path(workspace_raw).expanduser().resolve()
