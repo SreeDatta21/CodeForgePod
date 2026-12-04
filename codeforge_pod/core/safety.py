@@ -1,13 +1,3 @@
-"""
-Language: Python 3.14.6
-Key Libraries: pathlib, difflib
-Purpose: Enforce workspace jailing against every tool call CodeForge Pod
-    is about to execute, and provide the dry-run preview and diff-preview
-    helpers the agent loop uses before a write_file or run_process call
-    is allowed to touch the real machine.
-Book: Engineering Multi-Agent Systems For Professionals
-"""
-
 from __future__ import annotations
 
 import difflib
