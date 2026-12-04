@@ -5,11 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-# Which argument keys on which tools carry a filesystem path. This table is
-# the single place that knows the Filesystem server uses path, source, and
-# destination, and the Command Execution server uses cwd. Wiring in a new
-# MCP server later means adding one line here, never touching the
-# validation logic itself.
+
 _PATH_ARGUMENT_KEYS: dict[str, tuple[str, ...]] = {
     "read_file": ("path",),
     "read_text_file": ("path",),
@@ -26,12 +22,7 @@ _PATH_ARGUMENT_KEYS: dict[str, tuple[str, ...]] = {
     "run_process": ("cwd",),
 }
 
-# Tools whose whole purpose is to change something on disk or on the host
-# machine. Every other tool this book wires in is read-only. The dry-run
-# and diff-preview layers only ever need to intercept this set; letting a
-# read_file call through untouched, even in dry-run mode, is what keeps
-# dry-run genuinely useful instead of blocking the model from gathering
-# the context it needs to plan the real write.
+
 MUTATING_TOOLS = frozenset(
     {"write_file", "edit_file", "create_directory", "move_file", "run_process"}
 )
