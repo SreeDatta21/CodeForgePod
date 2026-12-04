@@ -34,10 +34,7 @@ DEFAULT_WORKSPACE = PROJECT_ROOT / "sandbox"
 
 DEFAULT_PROVIDER = "gemini"
 
-# One sensible default model per provider, used whenever codeforge.yaml is
-# missing a model field, or missing entirely. Gemini's free tier is what
-# every fresh install of this book runs against until a reader deliberately
-# switches to a paid provider or a local one.
+
 DEFAULT_MODELS: dict[str, str] = {
     "gemini": "gemini-3.5-flash-lite",
     "openai": "gpt-5-mini",
