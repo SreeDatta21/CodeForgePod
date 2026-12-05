@@ -1,23 +1,9 @@
-"""
-Language: Python 3.14.6
-Key Libraries: mcp
-Purpose: Translate the tool payload returned by session.list_tools() into a
-    single normalized shape every LLMProvider can consume, then adapt that
-    normalized shape into Gemini, OpenAI, and Ollama's own, mutually
-    incompatible function-calling formats.
-Book: Engineering Multi-Agent Systems For Professionals
-"""
-
 from __future__ import annotations
 
 from typing import Any
 
 from mcp.types import Tool as MCPTool
 
-# JSON Schema keys the Filesystem MCP server actually uses to describe its
-# tool parameters. Anything outside this set is vendor or tooling noise
-# (things like $schema or additionalProperties) that Gemini, OpenAI, and
-# Ollama do not need and, in some cases, will reject outright.
 _JSON_SCHEMA_KEYS_TO_KEEP = {
     "type",
     "properties",
