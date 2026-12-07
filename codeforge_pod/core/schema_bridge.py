@@ -44,14 +44,6 @@ def _clean_json_schema(schema: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def normalize_mcp_tools(mcp_tools: list[MCPTool]) -> list[dict[str, Any]]:
-    """Convert the raw list_tools() response into CodeForge Pod's own,
-    provider-agnostic tool shape: name, description, parameters.
-
-    Every LLMProvider.generate() call receives tools in exactly this
-    shape from here on. Individual providers translate it further, into
-    their own SDK's function-calling format, immediately before the
-    network call, never before.
-    """
     normalized: list[dict[str, Any]] = []
     for tool in mcp_tools:
         normalized.append(
