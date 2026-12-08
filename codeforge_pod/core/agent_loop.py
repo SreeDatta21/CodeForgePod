@@ -103,7 +103,7 @@ class AgentRunResult:
     transcript: list[dict[str, Any]] = field(default_factory=list)
 
 
-def _stringify_tool_result(call_tool_result: Any, tool_name: str = "") -> str:
+def stringify_tool_result(call_tool_result: Any, tool_name: str = "") -> str:
     """Flatten an MCP CallToolResult's content blocks into one string.
 
     run_process is a special case. mcp-server-commands always returns its
@@ -267,7 +267,7 @@ async def run_agent_loop(
         raise
 
 
-async def _execute_tool_call(
+async def execute_tool_call(
     session: Any,
     call: ToolCall,
     workspace: Any,
@@ -279,6 +279,15 @@ async def _execute_tool_call(
     for real, preview it under dry-run, or gate it behind a diff-preview
     confirmation, depending on which tool it is and which safety flags
     are active.
+
+    Refactor note: this is Chapter 11's _execute_tool_call(), renamed to
+    a public name for the same reason stringify_tool_result() was above.
+    core/orchestrator.py calls this exact function for both the
+    Developer persona, against the Filesystem session, and the QA
+    Tester persona, against the Command Execution session; the
+    workspace jailing check, the dry-run preview, and the diff-preview
+    confirmation all behave identically for both personas, because it
+    is, quite literally, the same function.
     """
     if session is None:
         return {
@@ -322,7 +331,7 @@ async def _execute_tool_call(
 
     try:
         call_result = await session.call_tool(call.name, safe_arguments)
-        output_text = _stringify_tool_result(call_result, call.name)
+        output_text = stringify_tool_result(call_result, call.name)
     except Exception as exc:  # noqa: BLE001 - surfaced to the model, not swallowed
         output_text = f"ERROR: {exc}"
 
@@ -350,7 +359,7 @@ async def _confirm_write(
     before_text = ""
     try:
         existing = await session.call_tool("read_text_file", {"path": path})
-        before_text = _stringify_tool_result(existing, "read_text_file")
+        before_text = stringify_tool_result(existing, "read_text_file")
         if before_text.startswith("ERROR:"):
             before_text = ""
     except Exception:  # noqa: BLE001 - a missing file just means a new file
