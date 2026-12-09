@@ -255,13 +255,6 @@ async def run_agent_loop(
                 "section 10.7; the task most likely needs to be narrowed."
             )
     except Exception as exc:
-        # Every exit out of the try block above that is not the successful
-        # return a few lines up lands here: a dead MCP server, a rejected
-        # provider request, or the MAX_TOOL_CALLS guard itself. Whichever
-        # it is, the runs row must never sit at status running forever;
-        # it is closed out as failed, with the reason logged, before the
-        # same exception is re-raised for codeforge run to report exactly
-        # as it did before this chapter.
         log_step(run_id, "error", str(exc))
         finish_run(run_id, STATUS_FAILED)
         raise
