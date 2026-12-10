@@ -1,12 +1,3 @@
-"""
-Language: Python 3.14.6
-Key Libraries: pyyaml
-Purpose: Load codeforge.yaml from the project root and expose the pluggable
-    LLM provider settings to the rest of CodeForge Pod as a single typed
-    structure, with safe fallbacks for a reader who has not run init yet.
-Book: Engineering Multi-Agent Systems For Professionals
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
